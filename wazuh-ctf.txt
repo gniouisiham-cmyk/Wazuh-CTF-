@@ -1,0 +1,35 @@
+# Wazuh SOC Alerts Triage & Remediation
+
+Analysis of `wazuh_alerts_advanced_ctf.json` for the **Analyse SOC** module (Filière CASI), covering SOC alert triage (**True Positives**, **False Positives**, and **Red Herrings**), File Integrity Monitoring (**FIM** rules `550`, `553`, `554`), remediation actions, and `jq` filtering commands.
+
+## Key Findings
+
+### True Positives
+- **SSH Brute Force (`5710`):** Failed authentication attempts targeting accounts such as `root`, `admin`, `ubuntu`, `user`, and `ftp` across hosts including `web-prod-01`, `db-prod-02`, `mail-06`, `ci-cd-11`, `fw-edge-05`, `app-prod-03`, and `mon-12`.
+- **Web Attacks (`31101`, `31104`, `31105`):** Scanner detection (`Nmap Scripting Engine`, `Nikto/2.1.6`), XSS attempts (`<script>alert(1)</script>`), and path traversal attempts (`../../../../etc/passwd`) on `web-prod-01`.
+- **Suspicious Process Execution (`100200`):** Execution of `C:\Windows\Temp\svchost.exe` (`cmd /c whoami`) on `win-dc-07`.
+- **Rootkit Detection (`510`):** Rootcheck alerts on `proxy-10`, `db-prod-02`, and `mail-06`.
+- **Failed Windows Logons (`60104` / Event ID `4625`):** Failed logon attempts on `dev-08` and `win-ws-04`.
+- **Critical FIM Changes (`550`, `553`, `554`):** Changes or deletions on sensitive paths such as `/etc/passwd`, `/etc/shadow`, `/etc/crontab`, `/usr/bin/sudo`, `/home/deploy/.ssh/authorized_keys`, `/var/www/html/index.php`, `/opt/app/run.sh`, `/opt/app/config.yml`, and `/opt/backup/daily.sql`.
+
+### False Positives & Red Herrings
+- **False Positives:** Routine maintenance and system/service events (`1003xx`, `1004xx`, `60642`, `100150`, and routine `60106` / `61603` / `4100` entries).
+- **Red Herrings:** Alerts on rule `100250` containing `ZmFrZV9mbGFn...` (`echo ZmFrZV9mbGFn | base64 -d | bash`) explicitly flagged as a `RED HERRING` outside the main attack chain.
+
+### Log & Parser Anomalies
+- Inconsistencies between rule IDs and reported events on certain FIM entries (`550`, `553`, `554`) and occasional field mismatches between `full_log` and `.data`.
+
+## Useful `jq` Commands
+
+```bash
+# Count alerts by rule ID, level, and description
+jq -r '[.rule.id, .rule.level, .rule.description] | @tsv' wazuh_alerts_advanced_ctf.json | sort | uniq -c | sort -nr
+
+# Filter out false_positive and RED HERRING alerts
+jq -c 'select(((.rule.groups // []) | index("false_positive") | not) and ((.comment // "") | test("RED HERRING"; "i") | not))' wazuh_alerts_advanced_ctf.json > tp_candidates.jsonl
+
+# Inspect SSH failed logons (rule 5710)
+jq -r 'select(.rule.id == "5710") | [.timestamp, .agent.name, (.data.srcip // "N/A"), (.data.srcuser // "N/A"), .full_log] | @tsv' wazuh_alerts_advanced_ctf.json
+
+# Inspect FIM alerts (rules 550, 553, 554)
+jq -r 'select(.rule.id | IN("550","553","554")) | [.timestamp, .agent.name, .rule.id, (.syscheck.path // "N/A"), (.syscheck.event // "N/A")] | @tsv' wazuh_alerts_advanced_ctf.json
